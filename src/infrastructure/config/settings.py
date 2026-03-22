@@ -13,5 +13,8 @@ class Settings(BaseSettings):
     events_mongo_uri: str = "mongodb://localhost:27017/?replicaSet=rs0&readPreference=nearest"
     events_db: str = "hhh_events"
 
+    # CORS — comma-separated list of allowed origins
+    cors_origins: list[str] = ["http://localhost:3000", "http://localhost:3001"]
+
     # No HHH_DATAMINER_ prefix — shared across all Hexadian services
     jwt_secret: str = Field("change-me-in-production", validation_alias="HEXADIAN_AUTH_JWT_SECRET")

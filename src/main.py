@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import opyoid
 import uvicorn
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from hexadian_auth_common.fastapi import JWTAuthDependency, _stub_jwt_auth, register_exception_handlers
 from hhh_events import ensure_events_indexes
 
@@ -35,6 +36,14 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     jwt_auth = JWTAuthDependency(secret=settings.jwt_secret)
     app.dependency_overrides[_stub_jwt_auth] = jwt_auth
