@@ -14,14 +14,18 @@ from src.infrastructure.config.settings import Settings
 class AppModule(opyoid.Module):
     """opyoid DI module — binds all application components."""
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._events: EventsInfrastructure | None = None
+
     def configure(self) -> None:
         settings = Settings()
         self.bind(Settings, to_instance=settings)
         self.bind(httpx.AsyncClient, to_instance=httpx.AsyncClient())
 
         # Events infrastructure (MongoDB Change Streams)
-        events = EventsInfrastructure(settings.events_mongo_uri, settings.events_db)
-        self.bind(EventPublisher, to_instance=events.publisher())
+        self._events = EventsInfrastructure(settings.events_mongo_uri, settings.events_db)
+        self.bind(EventPublisher, to_instance=self._events.publisher())
 
         self.bind(HhhImportAdapter, scope=opyoid.SingletonScope)
         self.bind(ImportPort, to_class=HhhImportAdapter, scope=opyoid.SingletonScope)
