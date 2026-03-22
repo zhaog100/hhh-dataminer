@@ -14,5 +14,8 @@ class Settings(BaseSettings):
     uex_api_base_url: str = "https://api.uexcorp.space/2.0"
     uex_request_delay: float = 0.5
 
+    events_mongo_uri: str = "mongodb://localhost:27017/?replicaSet=rs0&readPreference=nearest"
+    events_db: str = "hhh_events"
+
     # No HHH_DATAMINER_ prefix — shared across all Hexadian services
     jwt_secret: str = Field("change-me-in-production", validation_alias="HEXADIAN_AUTH_JWT_SECRET")

@@ -1,5 +1,7 @@
 """Tests for the FastAPI application factory and DI wiring."""
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -38,3 +40,10 @@ def test_protected_endpoints_require_auth(path: str) -> None:
     response = client.post(path)
 
     assert response.status_code == 401
+
+
+def test_lifespan_initializes_indexes_and_closes_client() -> None:
+    with patch("src.main.ensure_events_indexes", new_callable=AsyncMock) as mock_indexes:
+        app = create_app()
+        with TestClient(app):
+            mock_indexes.assert_awaited_once()

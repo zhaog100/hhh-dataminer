@@ -11,7 +11,9 @@ dependencies = [
     "pydantic>=2.10",
     "pydantic-settings>=2.7",
     "httpx>=0.28",
+    "motor>=3.6,<4",
     "hexadian-auth-common[fastapi]",
+    "hhh-events",
 ]
 
 [project.optional-dependencies]
@@ -55,3 +57,4 @@ exclude_lines = [
 
 [tool.uv.sources]
 hexadian-auth-common = { git = "https://github.com/Hexadian-Corporation/hexadian-auth-common.git" }
+hhh-events = { path = "../hhh-events" }

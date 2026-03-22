@@ -1,5 +1,7 @@
 import httpx
 import opyoid
+from hhh_events import EventPublisher
+from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorCollection
 
 from src.application.ports.import_port import ImportPort
 from src.application.services.merge_service import MergeStrategy
@@ -17,6 +19,15 @@ class AppModule(opyoid.Module):
         settings = Settings()
         self.bind(Settings, to_instance=settings)
         self.bind(httpx.AsyncClient, to_instance=httpx.AsyncClient())
+
+        # Events infrastructure (MongoDB Change Streams)
+        events_client = AsyncIOMotorClient(settings.events_mongo_uri)
+        events_db = events_client[settings.events_db]
+        events_collection = events_db["events"]
+        self.bind(AsyncIOMotorClient, to_instance=events_client)
+        self.bind(AsyncIOMotorCollection, to_instance=events_collection)
+        self.bind(EventPublisher, to_instance=EventPublisher(events_collection))
+
         self.bind(HhhImportAdapter, scope=opyoid.SingletonScope)
         self.bind(ImportPort, to_class=HhhImportAdapter, scope=opyoid.SingletonScope)
         self.bind(HierarchyValidator, scope=opyoid.SingletonScope)
