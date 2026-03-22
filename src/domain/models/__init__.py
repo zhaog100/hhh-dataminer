@@ -1,5 +1,5 @@
 from src.domain.models.commodity import Commodity
-from src.domain.models.contract import Contract
+from src.domain.models.contract import Contract, HaulingOrder
 from src.domain.models.distance import Distance
 from src.domain.models.entity_type import EntityType
 from src.domain.models.location import Location
@@ -11,6 +11,7 @@ __all__ = [
     "Contract",
     "Distance",
     "EntityType",
+    "HaulingOrder",
     "Location",
     "Ship",
     "ValidationIssue",

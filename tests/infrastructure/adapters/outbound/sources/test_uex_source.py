@@ -376,7 +376,14 @@ async def test_fetch_contracts_maps_fields(source: UexDataSource) -> None:
             200,
             json={
                 "data": [
-                    {"id": 1, "name": "Cargo Delivery Run", "description": "Deliver cargo to Lorville", "payout": 15000}
+                    {
+                        "id": 1,
+                        "name": "Cargo Delivery Run",
+                        "description": "Deliver 30 SCU of Laranite from Port Olisar to Lorville",
+                        "payout": 15000,
+                        "faction": "UEE",
+                        "collateral": 5000,
+                    }
                 ]
             },
         ),
@@ -389,10 +396,22 @@ async def test_fetch_contracts_maps_fields(source: UexDataSource) -> None:
     assert c.title == "Cargo Delivery Run"
     assert c.reward_uec == 15000.0
     assert c.id == "uex:contract:1"
+    assert c.description == "Deliver 30 SCU of Laranite from Port Olisar to Lorville"
+    assert c.faction == "UEE"
+    assert c.collateral_uec == 5000.0
+    assert c.type == "delivery"
+    assert len(c.hauling_orders) == 1
+    ho = c.hauling_orders[0]
+    assert ho.commodity_name == "Laranite"
+    assert ho.scu == 30
+    assert ho.box_size_scu == 8
+    assert ho.pickup_location_name == "Port Olisar"
+    assert ho.delivery_location_name == "Lorville"
 
 
 @respx.mock
-async def test_classify_contract_keywords(source: UexDataSource) -> None:
+async def test_fetch_contracts_filters_non_hauling(source: UexDataSource) -> None:
+    """Only hauling-related contracts are relevant for HHH — others are excluded."""
     respx.get(f"{BASE}/contracts/", params={"is_available": 1}).mock(
         return_value=httpx.Response(
             200,
@@ -410,12 +429,50 @@ async def test_classify_contract_keywords(source: UexDataSource) -> None:
 
     contracts = await source.fetch_contracts()
 
-    types = {c.title: c.type for c in contracts}
-    assert types["Bounty: Kill Target"] == "bounty"
-    assert types["Deliver Cargo"] == "delivery"
-    assert types["Investigate Wreck"] == "investigation"
-    assert types["Defend Outpost"] == "defense"
-    assert types["Special Op"] == "mission"
+    assert len(contracts) == 1
+    assert contracts[0].title == "Deliver Cargo"
+    assert contracts[0].type == "delivery"
+
+
+@respx.mock
+async def test_fetch_contracts_accepts_hauling_faction(source: UexDataSource) -> None:
+    """Contracts from hauling factions are accepted regardless of classified type."""
+    respx.get(f"{BASE}/contracts/", params={"is_available": 1}).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": 1, "name": "Priority Shipment", "description": "", "payout": 5000, "faction": "Ling Family"},
+                    {
+                        "id": 2,
+                        "name": "Linehaul Route 7",
+                        "description": "",
+                        "payout": 8000,
+                        "faction": "Red Wind Linehaul",
+                    },
+                    {"id": 3, "name": "Package Express", "description": "", "payout": 3000, "faction": "Covalex"},
+                    {"id": 4, "name": "Guard Duty", "description": "", "payout": 6000, "faction": "Hurston Security"},
+                ]
+            },
+        ),
+    )
+
+    contracts = await source.fetch_contracts()
+
+    titles = {c.title for c in contracts}
+    assert "Priority Shipment" in titles
+    assert "Linehaul Route 7" in titles
+    assert "Package Express" in titles
+    assert "Guard Duty" not in titles
+
+
+def test_classify_contract_keywords() -> None:
+    """_classify_contract still categorises all types for internal use."""
+    assert UexDataSource._classify_contract({"name": "Bounty: Kill", "description": ""}) == "bounty"
+    assert UexDataSource._classify_contract({"name": "Deliver Cargo", "description": ""}) == "delivery"
+    assert UexDataSource._classify_contract({"name": "Search", "description": "investigate"}) == "investigation"
+    assert UexDataSource._classify_contract({"name": "Guard Post", "description": "defend"}) == "defense"
+    assert UexDataSource._classify_contract({"name": "Special Op", "description": "classified"}) == "mission"
 
 
 # ------------------------------------------------------------------
@@ -592,6 +649,94 @@ async def test_http_error_raises(source: UexDataSource) -> None:
 
     # Graceful degradation: returns empty on non-retryable error.
     assert ships == []
+
+
+# ------------------------------------------------------------------
+# Hauling order heuristic
+# ------------------------------------------------------------------
+
+
+def test_build_hauling_orders_non_hauling_returns_empty() -> None:
+    orders = UexDataSource._build_hauling_orders(
+        {"name": "Kill Target", "description": "Eliminate the pirate"}, "bounty"
+    )
+    assert orders == []
+
+
+def test_is_hauling_contract_by_type() -> None:
+    assert UexDataSource._is_hauling_contract("delivery", {}) is True
+    assert UexDataSource._is_hauling_contract("hauling", {}) is True
+    assert UexDataSource._is_hauling_contract("haul", {}) is True
+    assert UexDataSource._is_hauling_contract("bounty", {}) is False
+    assert UexDataSource._is_hauling_contract("mission", {}) is False
+
+
+def test_is_hauling_contract_by_faction() -> None:
+    assert UexDataSource._is_hauling_contract("mission", {"faction": "Ling Family"}) is True
+    assert UexDataSource._is_hauling_contract("mission", {"faction": "Red Wind Linehaul"}) is True
+    assert UexDataSource._is_hauling_contract("mission", {"faction": "Covalex"}) is True
+    assert UexDataSource._is_hauling_contract("mission", {"faction": "COVALEX"}) is True
+    assert UexDataSource._is_hauling_contract("mission", {"faction": "Hurston Security"}) is False
+
+
+def test_build_hauling_orders_delivery_with_full_description() -> None:
+    orders = UexDataSource._build_hauling_orders(
+        {"name": "Cargo Run", "description": "Deliver 50 SCU of Titanium from Area18 to Lorville"},
+        "delivery",
+    )
+    assert len(orders) == 1
+    ho = orders[0]
+    assert ho.commodity_name == "Titanium"
+    assert ho.scu == 50
+    assert ho.box_size_scu == 16
+    assert ho.pickup_location_name == "Area18"
+    assert ho.delivery_location_name == "Lorville"
+
+
+def test_build_hauling_orders_no_description_returns_empty() -> None:
+    orders = UexDataSource._build_hauling_orders({"name": "Delivery Job", "description": ""}, "delivery")
+    assert orders == []
+
+
+def test_build_hauling_orders_small_scu_box_equals_scu() -> None:
+    orders = UexDataSource._build_hauling_orders(
+        {"name": "Small Run", "description": "Deliver 4 SCU of Gold from A to B"},
+        "delivery",
+    )
+    assert len(orders) == 1
+    assert orders[0].box_size_scu == 4
+
+
+def test_build_hauling_orders_large_scu_box_32() -> None:
+    orders = UexDataSource._build_hauling_orders(
+        {"name": "Big Haul", "description": "Transport 200 SCU of Scrap from Port Olisar to Levski"},
+        "delivery",
+    )
+    assert len(orders) == 1
+    assert orders[0].box_size_scu == 32
+    assert orders[0].scu == 200
+
+
+def test_build_hauling_orders_no_scu_but_commodity() -> None:
+    orders = UexDataSource._build_hauling_orders(
+        {"name": "Supply Run", "description": "Deliver Medical Supplies from CRU-L1 to Lorville"},
+        "delivery",
+    )
+    assert len(orders) == 1
+    assert orders[0].commodity_name == "Medical Supplies"
+    assert orders[0].scu == 0
+    assert orders[0].box_size_scu == 1
+
+
+def test_default_box_size_boundaries() -> None:
+    assert UexDataSource._default_box_size(0) == 1
+    assert UexDataSource._default_box_size(1) == 1
+    assert UexDataSource._default_box_size(8) == 8
+    assert UexDataSource._default_box_size(9) == 8
+    assert UexDataSource._default_box_size(32) == 8
+    assert UexDataSource._default_box_size(33) == 16
+    assert UexDataSource._default_box_size(96) == 16
+    assert UexDataSource._default_box_size(97) == 32
 
 
 # ------------------------------------------------------------------

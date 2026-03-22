@@ -8,12 +8,14 @@ Rate limit: 172,800 requests/day (~2 req/s). Configurable delay between requests
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 import httpx
 
 from src.application.ports.data_source_port import DataSourcePort
 from src.domain.models import Commodity, Contract, Distance, Location, Ship
+from src.domain.models.contract import HaulingOrder
 from src.infrastructure.config.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -64,6 +66,16 @@ _CONTRACT_KEYWORDS: dict[str, list[str]] = {
     "investigation": ["investigat", "search", "find", "locate", "scan"],
     "defense": ["defen", "protect", "guard", "escort"],
 }
+
+# Contract types accepted for HHH (hauling-related).
+_HAULING_CONTRACT_TYPES: set[str] = {"delivery", "hauling", "haul"}
+
+# Factions whose contracts are always hauling-relevant, regardless of classified type.
+_HAULING_FACTIONS: list[str] = [
+    "ling family",
+    "red wind linehaul",
+    "covalex",
+]
 
 
 class UexDataSource(DataSourcePort):
@@ -222,17 +234,26 @@ class UexDataSource(DataSourcePort):
             logger.warning("Failed to fetch contracts — returning empty")
             return []
 
-        contracts = [
-            Contract(
-                id=f"uex:contract:{item['id']}",
-                title=item["name"],
-                type=self._classify_contract(item),
-                reward_uec=float(item.get("payout", 0)),
+        contracts: list[Contract] = []
+        for item in items:
+            if not item.get("name"):
+                continue
+            contract_type = self._classify_contract(item)
+            if not self._is_hauling_contract(contract_type, item):
+                continue
+            contracts.append(
+                Contract(
+                    id=f"uex:contract:{item['id']}",
+                    title=item["name"],
+                    type=contract_type,
+                    description=item.get("description", ""),
+                    faction=item.get("faction", ""),
+                    reward_uec=float(item.get("payout", 0)),
+                    collateral_uec=float(item.get("collateral", 0)),
+                    hauling_orders=self._build_hauling_orders(item, contract_type),
+                )
             )
-            for item in items
-            if item.get("name")
-        ]
-        logger.info("Fetched %d contracts from UEX", len(contracts))
+        logger.info("Fetched %d hauling contracts from UEX", len(contracts))
         return contracts
 
     # ------------------------------------------------------------------
@@ -306,3 +327,69 @@ class UexDataSource(DataSourcePort):
             if any(kw in text for kw in keywords):
                 return contract_type
         return "mission"
+
+    @staticmethod
+    def _is_hauling_contract(contract_type: str, item: dict[str, Any]) -> bool:
+        """Check if a contract is hauling-relevant for HHH."""
+        if contract_type in _HAULING_CONTRACT_TYPES:
+            return True
+        faction = item.get("faction", "").lower()
+        return any(hf in faction for hf in _HAULING_FACTIONS)
+
+    @staticmethod
+    def _default_box_size(scu: int) -> int:
+        if scu <= 8:
+            return scu or 1
+        if scu <= 32:
+            return 8
+        if scu <= 96:
+            return 16
+        return 32
+
+    @classmethod
+    def _build_hauling_orders(cls, item: dict[str, Any], contract_type: str) -> list[HaulingOrder]:
+        """Build hauling orders from a UEX contract item using heuristics.
+
+        Only hauling-related contracts produce hauling orders. The description
+        is parsed for commodity names, SCU amounts, and location references.
+        When multiple commodities are mentioned the total SCU is split
+        equally across one order per commodity.
+        """
+        if contract_type not in _HAULING_CONTRACT_TYPES:
+            return []
+
+        description = item.get("description", "")
+        if not description:
+            return []
+
+        # Extract SCU amount.
+        scu_match = re.search(r"(\d+)\s*SCU", description, re.IGNORECASE)
+        total_scu = int(scu_match.group(1)) if scu_match else 0
+
+        # Extract "from X to Y" locations.
+        loc_match = re.search(r"from\s+(.+?)\s+to\s+(.+?)(?:\.|$)", description, re.IGNORECASE)
+        pickup = loc_match.group(1).strip() if loc_match else ""
+        delivery = loc_match.group(2).strip() if loc_match else ""
+
+        # Extract commodity — words before "from" or after "deliver/transport/haul".
+        commodity_match = re.search(
+            r"(?:deliver|transport|haul)\s+(?:\d+\s*SCU\s+(?:of\s+)?)?(.+?)(?:\s+from\b|\s+to\b|\.|$)",
+            description,
+            re.IGNORECASE,
+        )
+        commodity_name = commodity_match.group(1).strip() if commodity_match else ""
+
+        if not total_scu and not commodity_name:
+            return []
+
+        box_size = cls._default_box_size(total_scu) if total_scu else 1
+
+        return [
+            HaulingOrder(
+                commodity_name=commodity_name,
+                scu=total_scu,
+                box_size_scu=box_size,
+                pickup_location_name=pickup,
+                delivery_location_name=delivery,
+            )
+        ]

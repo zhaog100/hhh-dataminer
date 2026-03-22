@@ -6,7 +6,7 @@ Game data mining and import orchestration service for **H³ – Hexadian Hauling
 
 ## Domain
 
-Mines Star Citizen game data (locations, distances, ships, commodities, contracts) from **multiple external sources**, automatically **merges** the results, and orchestrates bulk imports into the H³ backend services.
+Mines Star Citizen game data (locations, distances, ships, commodities, contracts) from **multiple external sources**, automatically **merges** the results, and publishes bulk import events via MongoDB Change Streams (`hhh-events`).
 
 ## Stack
 
@@ -67,6 +67,8 @@ uv run hhh up
 | `HHH_DATAMINER_SHIPS_SERVICE_URL` | `http://localhost:8002` | Ships service URL |
 | `HHH_DATAMINER_COMMODITIES_SERVICE_URL` | `http://localhost:8007` | Commodities service URL |
 | `HHH_DATAMINER_CONTRACTS_SERVICE_URL` | `http://localhost:8001` | Contracts service URL |
+| `HHH_DATAMINER_EVENTS_MONGO_URI` | `mongodb://localhost:27017/?replicaSet=rs0&readPreference=nearest` | MongoDB URI for the events database (must be a replica set) |
+| `HHH_DATAMINER_EVENTS_DB` | `hhh_events` | Events database name |
 | `HEXADIAN_AUTH_JWT_SECRET` | `change-me-in-production` | Shared secret for JWT signature verification |
 
 ## API
