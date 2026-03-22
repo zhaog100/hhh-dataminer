@@ -11,5 +11,8 @@ class Settings(BaseSettings):
     commodities_service_url: str = "http://localhost:8007"
     contracts_service_url: str = "http://localhost:8001"
 
+    uex_api_base_url: str = "https://api.uexcorp.space/2.0"
+    uex_request_delay: float = 0.5
+
     # No HHH_DATAMINER_ prefix — shared across all Hexadian services
     jwt_secret: str = Field("change-me-in-production", validation_alias="HEXADIAN_AUTH_JWT_SECRET")
