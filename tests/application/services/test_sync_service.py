@@ -7,7 +7,8 @@ import pytest
 
 from src.application.ports.data_source_port import DataSourcePort
 from src.application.ports.import_port import ImportPort
-from src.application.services.sync_service import _SEMAPHORE_LIMIT, SyncResult, SyncService
+from src.application.services.merge_service import _SEMAPHORE_LIMIT, MergeService
+from src.application.services.sync_service import SyncResult, SyncService
 from src.domain.models import Commodity, Contract, Distance, EntityType, Location, Ship
 
 
@@ -106,9 +107,9 @@ async def test_sync_entity_locations_single_source() -> None:
 
 @pytest.mark.asyncio
 async def test_sync_entity_locations_deduplication() -> None:
-    """Later source wins when two sources share the same ID."""
-    loc_v1 = Location(id="loc1", name="Hurston v1", type="planet")
-    loc_v2 = Location(id="loc1", name="Hurston v2", type="planet", system="Stanton")
+    """Later source wins when two sources share the same natural key (name, parent_id)."""
+    loc_v1 = Location(id="loc1", name="Hurston", type="planet")
+    loc_v2 = Location(id="loc2", name="Hurston", type="planet", system="Stanton")
     importer = _StubImport()
     source1 = _StubSource(locations=[loc_v1])
     source2 = _StubSource(locations=[loc_v2])
@@ -318,11 +319,10 @@ async def test_semaphore_limits_concurrent_source_requests() -> None:
             return self._ships
 
     source = _CountingSource()
-    importer = _StubImport()
-    service = SyncService(sources=[source], import_adapter=importer)
+    merge_service = MergeService(sources=[source])
 
     # Drive _SEMAPHORE_LIMIT + 2 concurrent calls through the same source
     over_limit = _SEMAPHORE_LIMIT + 2
-    await asyncio.gather(*[service._guarded(source, source.fetch_ships()) for _ in range(over_limit)])
+    await asyncio.gather(*[merge_service._guarded(source, source.fetch_ships()) for _ in range(over_limit)])
 
     assert max_concurrent <= _SEMAPHORE_LIMIT
