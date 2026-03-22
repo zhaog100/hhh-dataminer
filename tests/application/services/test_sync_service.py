@@ -8,7 +8,7 @@ import pytest
 from src.application.ports.data_source_port import DataSourcePort
 from src.application.ports.import_port import ImportPort
 from src.application.services.merge_service import _SEMAPHORE_LIMIT, MergeService
-from src.application.services.sync_service import SyncResult, SyncService
+from src.application.services.sync_service import SourceInfo, SyncResult, SyncService
 from src.domain.models import Commodity, Contract, Distance, EntityType, Location, Ship
 
 
@@ -17,17 +17,23 @@ class _StubSource(DataSourcePort):
 
     def __init__(
         self,
+        source_name: str = "stub",
         locations: list[Location] | None = None,
         distances: list[Distance] | None = None,
         ships: list[Ship] | None = None,
         commodities: list[Commodity] | None = None,
         contracts: list[Contract] | None = None,
     ) -> None:
+        self._name = source_name
         self._locations = locations or []
         self._distances = distances or []
         self._ships = ships or []
         self._commodities = commodities or []
         self._contracts = contracts or []
+
+    @property
+    def name(self) -> str:
+        return self._name
 
     async def fetch_locations(self) -> list[Location]:
         return self._locations
@@ -201,6 +207,77 @@ async def test_sync_all_with_data() -> None:
     assert by_entity["distances"] == 0
     assert by_entity["commodities"] == 0
     assert by_entity["contracts"] == 0
+
+
+# ---------------------------------------------------------------------------
+# list_sources
+# ---------------------------------------------------------------------------
+
+
+def test_list_sources_empty() -> None:
+    importer = _StubImport()
+    service = SyncService(sources=[], import_adapter=importer)
+
+    sources = service.list_sources()
+
+    assert sources == []
+
+
+def test_list_sources_returns_configured_sources() -> None:
+    importer = _StubImport()
+    source_a = _StubSource(source_name="alpha")
+    source_b = _StubSource(source_name="beta")
+    service = SyncService(sources=[source_a, source_b], import_adapter=importer)
+
+    sources = service.list_sources()
+
+    assert len(sources) == 2
+    assert sources[0] == SourceInfo(name="alpha", available=True)
+    assert sources[1] == SourceInfo(name="beta", available=True)
+
+
+# ---------------------------------------------------------------------------
+# sync_entity_from_source
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_sync_entity_from_source_returns_result() -> None:
+    ship = Ship(id="ship1", name="Caterpillar", manufacturer="Drake", cargo_scu=576.0)
+    importer = _StubImport()
+    source = _StubSource(source_name="uex", ships=[ship])
+    service = SyncService(sources=[source], import_adapter=importer)
+
+    result = await service.sync_entity_from_source(EntityType.SHIPS, "uex")
+
+    assert result == SyncResult(entity="ships", count=1)
+    assert importer.ships == [ship]
+
+
+@pytest.mark.asyncio
+async def test_sync_entity_from_source_unknown_raises() -> None:
+    importer = _StubImport()
+    source = _StubSource(source_name="uex")
+    service = SyncService(sources=[source], import_adapter=importer)
+
+    with pytest.raises(ValueError, match="Unknown source: nonexistent"):
+        await service.sync_entity_from_source(EntityType.SHIPS, "nonexistent")
+
+
+@pytest.mark.asyncio
+async def test_sync_entity_from_source_uses_only_that_source() -> None:
+    """When syncing from a specific source, only data from that source is imported."""
+    ship_a = Ship(id="ship-a", name="Cat", manufacturer="Drake", cargo_scu=576.0)
+    ship_b = Ship(id="ship-b", name="Hull-C", manufacturer="MISC", cargo_scu=4608.0)
+    importer = _StubImport()
+    source_a = _StubSource(source_name="alpha", ships=[ship_a])
+    source_b = _StubSource(source_name="beta", ships=[ship_b])
+    service = SyncService(sources=[source_a, source_b], import_adapter=importer)
+
+    result = await service.sync_entity_from_source(EntityType.SHIPS, "beta")
+
+    assert result.count == 1
+    assert importer.ships == [ship_b]
 
 
 @pytest.mark.asyncio

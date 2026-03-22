@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hexadian_auth_common.fastapi import JWTAuthDependency, _stub_jwt_auth, register_exception_handlers
 
-from src.application.services.sync_service import SyncResult, SyncService
+from src.application.services.sync_service import SourceInfo, SyncResult, SyncService
 from src.domain.models.entity_type import EntityType
 from src.infrastructure.adapters.inbound.api.router import create_router
 
@@ -40,6 +40,14 @@ class _StubSyncService:
 
     async def sync_entity(self, entity: EntityType) -> SyncResult:
         return SyncResult(entity=entity.value, count=42)
+
+    def list_sources(self) -> list[SourceInfo]:
+        return [SourceInfo(name="uex", available=True)]
+
+    async def sync_entity_from_source(self, entity: EntityType, source_name: str) -> SyncResult:
+        if source_name != "uex":
+            raise ValueError(f"Unknown source: {source_name}")
+        return SyncResult(entity=entity.value, count=10)
 
 
 # ---------------------------------------------------------------------------
@@ -131,3 +139,58 @@ def test_sync_unknown_entity_returns_422() -> None:
     response = client.post("/sync/unknown-entity", headers={"Authorization": f"Bearer {token}"})
 
     assert response.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# GET /sources — list configured sources
+# ---------------------------------------------------------------------------
+
+
+def test_sources_returns_list() -> None:
+    app = _build_app(_StubSyncService())  # type: ignore[arg-type]
+    client = TestClient(app)
+
+    response = client.get("/sources")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "sources" in data
+    assert len(data["sources"]) == 1
+    assert data["sources"][0] == {"name": "uex", "available": True}
+
+
+# ---------------------------------------------------------------------------
+# POST /sync/{entity}/{source} — sync from specific source
+# ---------------------------------------------------------------------------
+
+
+def test_sync_entity_from_source_requires_auth() -> None:
+    app = _build_app(_StubSyncService())  # type: ignore[arg-type]
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.post("/sync/ships/uex")
+
+    assert response.status_code == 401
+
+
+def test_sync_entity_from_source_returns_result() -> None:
+    app = _build_app(_StubSyncService())  # type: ignore[arg-type]
+    token = _make_token()
+    client = TestClient(app)
+
+    response = client.post("/sync/ships/uex", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["entity"] == "ships"
+    assert data["count"] == 10
+
+
+def test_sync_entity_from_unknown_source_returns_404() -> None:
+    app = _build_app(_StubSyncService())  # type: ignore[arg-type]
+    token = _make_token()
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.post("/sync/ships/nonexistent", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 404

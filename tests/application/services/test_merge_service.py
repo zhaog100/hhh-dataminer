@@ -19,17 +19,23 @@ class _StubSource(DataSourcePort):
 
     def __init__(
         self,
+        source_name: str = "stub",
         locations: list[Location] | None = None,
         distances: list[Distance] | None = None,
         ships: list[Ship] | None = None,
         commodities: list[Commodity] | None = None,
         contracts: list[Contract] | None = None,
     ) -> None:
+        self._name = source_name
         self._locations = locations or []
         self._distances = distances or []
         self._ships = ships or []
         self._commodities = commodities or []
         self._contracts = contracts or []
+
+    @property
+    def name(self) -> str:
+        return self._name
 
     async def fetch_locations(self) -> list[Location]:
         return self._locations
@@ -49,6 +55,10 @@ class _StubSource(DataSourcePort):
 
 class _FailingSource(DataSourcePort):
     """DataSourcePort that raises on every fetch — simulates missing configuration."""
+
+    @property
+    def name(self) -> str:
+        return "failing"
 
     async def fetch_locations(self) -> list[Location]:
         raise RuntimeError("Missing config")

@@ -18,8 +18,10 @@ def test_create_app_registers_expected_routes() -> None:
     app = create_app()
     paths = {r.path for r in app.routes if hasattr(r, "path")}
     assert "/health" in paths
+    assert "/sources" in paths
     assert "/sync" in paths
     assert "/sync/{entity}" in paths
+    assert "/sync/{entity}/{source}" in paths
 
 
 def test_health_endpoint_accessible_without_auth() -> None:

@@ -81,6 +81,10 @@ _HAULING_FACTIONS: list[str] = [
 class UexDataSource(DataSourcePort):
     """DataSourcePort implementation for the UEX Corp API v2.0."""
 
+    @property
+    def name(self) -> str:
+        return "uex"
+
     def __init__(self, client: httpx.AsyncClient, settings: Settings) -> None:
         self._client = client
         self._base_url = settings.uex_api_base_url.rstrip("/")

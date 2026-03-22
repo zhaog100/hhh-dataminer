@@ -11,13 +11,19 @@ from src.domain.services.hierarchy_validator import HierarchyValidator
 logger = logging.getLogger(__name__)
 
 # Re-export so existing consumers can still import from here.
-__all__ = ["MergeStrategy", "SyncResult", "SyncService", "_SEMAPHORE_LIMIT"]
+__all__ = ["MergeStrategy", "SourceInfo", "SyncResult", "SyncService", "_SEMAPHORE_LIMIT"]
 
 
 @dataclass
 class SyncResult:
     entity: str
     count: int
+
+
+@dataclass
+class SourceInfo:
+    name: str
+    available: bool
 
 
 class SyncService:
@@ -30,6 +36,7 @@ class SyncService:
         hierarchy_validator: HierarchyValidator | None = None,
         merge_strategy: MergeStrategy = MergeStrategy.LAST_WRITE_WINS,
     ) -> None:
+        self._sources = sources
         self._merge = MergeService(sources=sources, strategy=merge_strategy)
         self._import = import_adapter
         self._hierarchy_validator = hierarchy_validator or HierarchyValidator()
@@ -47,25 +54,44 @@ class SyncService:
 
     async def sync_entity(self, entity: EntityType) -> SyncResult:
         """Fetch, merge, and import a single entity type."""
-        match entity:
-            case EntityType.LOCATIONS:
-                count = await self._sync_locations()
-            case EntityType.DISTANCES:
-                count = await self._sync_distances()
-            case EntityType.SHIPS:
-                count = await self._sync_ships()
-            case EntityType.COMMODITIES:
-                count = await self._sync_commodities()
-            case EntityType.CONTRACTS:
-                count = await self._sync_contracts()
+        count = await self._sync_entity_with_merge(entity, self._merge)
+        return SyncResult(entity=entity.value, count=count)
+
+    def list_sources(self) -> list[SourceInfo]:
+        """Return metadata about all configured data sources."""
+        return [SourceInfo(name=source.name, available=True) for source in self._sources]
+
+    async def sync_entity_from_source(self, entity: EntityType, source_name: str) -> SyncResult:
+        """Fetch and import a single entity from a specific source (no merge)."""
+        source = next((s for s in self._sources if s.name == source_name), None)
+        if source is None:
+            raise ValueError(f"Unknown source: {source_name}")
+
+        single_merge = MergeService(sources=[source], strategy=MergeStrategy.LAST_WRITE_WINS)
+        count = await self._sync_entity_with_merge(entity, single_merge)
         return SyncResult(entity=entity.value, count=count)
 
     # ------------------------------------------------------------------
     # Private helpers — one per entity type
     # ------------------------------------------------------------------
 
-    async def _sync_locations(self) -> int:
-        locations = await self._merge.merge_locations()
+    async def _sync_entity_with_merge(self, entity: EntityType, merge: MergeService) -> int:
+        """Sync a single entity using the given MergeService instance."""
+        match entity:
+            case EntityType.LOCATIONS:
+                return await self._sync_locations(merge)
+            case EntityType.DISTANCES:
+                return await self._sync_distances(merge)
+            case EntityType.SHIPS:
+                return await self._sync_ships(merge)
+            case EntityType.COMMODITIES:
+                return await self._sync_commodities(merge)
+            case EntityType.CONTRACTS:
+                return await self._sync_contracts(merge)
+
+    async def _sync_locations(self, merge: MergeService | None = None) -> int:
+        merge = merge or self._merge
+        locations = await merge.merge_locations()
         count = await self._import.import_locations(locations)
 
         report = self._hierarchy_validator.validate(locations)
@@ -88,18 +114,22 @@ class SyncService:
 
         return count
 
-    async def _sync_distances(self) -> int:
-        distances = await self._merge.merge_distances()
+    async def _sync_distances(self, merge: MergeService | None = None) -> int:
+        merge = merge or self._merge
+        distances = await merge.merge_distances()
         return await self._import.import_distances(distances)
 
-    async def _sync_ships(self) -> int:
-        ships = await self._merge.merge_ships()
+    async def _sync_ships(self, merge: MergeService | None = None) -> int:
+        merge = merge or self._merge
+        ships = await merge.merge_ships()
         return await self._import.import_ships(ships)
 
-    async def _sync_commodities(self) -> int:
-        commodities = await self._merge.merge_commodities()
+    async def _sync_commodities(self, merge: MergeService | None = None) -> int:
+        merge = merge or self._merge
+        commodities = await merge.merge_commodities()
         return await self._import.import_commodities(commodities)
 
-    async def _sync_contracts(self) -> int:
-        contracts = await self._merge.merge_contracts()
+    async def _sync_contracts(self, merge: MergeService | None = None) -> int:
+        merge = merge or self._merge
+        contracts = await merge.merge_contracts()
         return await self._import.import_contracts(contracts)
