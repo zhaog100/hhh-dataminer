@@ -21,7 +21,7 @@ class HhhImportAdapter(ImportPort):
         return len(locations)
 
     async def import_distances(self, distances: list[Distance]) -> int:
-        payload = [{"from_id": d.from_id, "to_id": d.to_id, "distance_km": d.distance_km} for d in distances]
+        payload = [{"from_id": d.from_id, "to_id": d.to_id, "distance": d.distance} for d in distances]
         await self._post(f"{self._settings.maps_service_url}/distances/bulk", payload)
         return len(distances)
 
@@ -34,14 +34,14 @@ class HhhImportAdapter(ImportPort):
 
     async def import_commodities(self, commodities: list[Commodity]) -> int:
         payload = [
-            {"id": c.id, "name": c.name, "category": c.category, "base_price_uec": c.base_price_uec}
+            {"id": c.id, "name": c.name, "category": c.category, "price_buy": c.price_buy, "price_sell": c.price_sell}
             for c in commodities
         ]
         await self._post(f"{self._settings.commodities_service_url}/commodities/bulk", payload)
         return len(commodities)
 
     async def import_contracts(self, contracts: list[Contract]) -> int:
-        payload = [{"id": c.id, "title": c.title, "type": c.type, "payout_uec": c.payout_uec} for c in contracts]
+        payload = [{"id": c.id, "title": c.title, "type": c.type, "reward_uec": c.reward_uec} for c in contracts]
         await self._post(f"{self._settings.contracts_service_url}/contracts/bulk", payload)
         return len(contracts)
 

@@ -151,8 +151,8 @@ async def test_merge_locations_different_parents_not_merged() -> None:
 
 @pytest.mark.asyncio
 async def test_merge_distances_conflict_last_write_wins() -> None:
-    dist_v1 = Distance(from_id="a", to_id="b", distance_km=100.0)
-    dist_v2 = Distance(from_id="a", to_id="b", distance_km=200.0)
+    dist_v1 = Distance(from_id="a", to_id="b", distance=100)
+    dist_v2 = Distance(from_id="a", to_id="b", distance=200)
     service = MergeService(
         sources=[_StubSource(distances=[dist_v1]), _StubSource(distances=[dist_v2])],
         strategy=MergeStrategy.LAST_WRITE_WINS,
@@ -161,13 +161,13 @@ async def test_merge_distances_conflict_last_write_wins() -> None:
     result = await service.merge_distances()
 
     assert len(result) == 1
-    assert result[0].distance_km == 200.0
+    assert result[0].distance == 200
 
 
 @pytest.mark.asyncio
 async def test_merge_distances_conflict_priority() -> None:
-    dist_v1 = Distance(from_id="a", to_id="b", distance_km=100.0)
-    dist_v2 = Distance(from_id="a", to_id="b", distance_km=200.0)
+    dist_v1 = Distance(from_id="a", to_id="b", distance=100)
+    dist_v2 = Distance(from_id="a", to_id="b", distance=200)
     service = MergeService(
         sources=[_StubSource(distances=[dist_v1]), _StubSource(distances=[dist_v2])],
         strategy=MergeStrategy.PRIORITY,
@@ -176,13 +176,13 @@ async def test_merge_distances_conflict_priority() -> None:
     result = await service.merge_distances()
 
     assert len(result) == 1
-    assert result[0].distance_km == 100.0
+    assert result[0].distance == 100
 
 
 @pytest.mark.asyncio
 async def test_merge_distances_different_pairs_not_merged() -> None:
-    dist_ab = Distance(from_id="a", to_id="b", distance_km=100.0)
-    dist_ac = Distance(from_id="a", to_id="c", distance_km=300.0)
+    dist_ab = Distance(from_id="a", to_id="b", distance=100)
+    dist_ac = Distance(from_id="a", to_id="c", distance=300)
     service = MergeService(sources=[_StubSource(distances=[dist_ab]), _StubSource(distances=[dist_ac])])
 
     result = await service.merge_distances()
@@ -197,8 +197,8 @@ async def test_merge_distances_different_pairs_not_merged() -> None:
 
 @pytest.mark.asyncio
 async def test_merge_ships_conflict_last_write_wins() -> None:
-    ship_v1 = Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=500)
-    ship_v2 = Ship(id="s2", name="Caterpillar", manufacturer="Drake", cargo_scu=576)
+    ship_v1 = Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=500.0)
+    ship_v2 = Ship(id="s2", name="Caterpillar", manufacturer="Drake", cargo_scu=576.0)
     service = MergeService(
         sources=[_StubSource(ships=[ship_v1]), _StubSource(ships=[ship_v2])],
         strategy=MergeStrategy.LAST_WRITE_WINS,
@@ -207,13 +207,13 @@ async def test_merge_ships_conflict_last_write_wins() -> None:
     result = await service.merge_ships()
 
     assert len(result) == 1
-    assert result[0].cargo_scu == 576
+    assert result[0].cargo_scu == 576.0
 
 
 @pytest.mark.asyncio
 async def test_merge_ships_conflict_priority() -> None:
-    ship_v1 = Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=500)
-    ship_v2 = Ship(id="s2", name="Caterpillar", manufacturer="Drake", cargo_scu=576)
+    ship_v1 = Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=500.0)
+    ship_v2 = Ship(id="s2", name="Caterpillar", manufacturer="Drake", cargo_scu=576.0)
     service = MergeService(
         sources=[_StubSource(ships=[ship_v1]), _StubSource(ships=[ship_v2])],
         strategy=MergeStrategy.PRIORITY,
@@ -222,14 +222,14 @@ async def test_merge_ships_conflict_priority() -> None:
     result = await service.merge_ships()
 
     assert len(result) == 1
-    assert result[0].cargo_scu == 500
+    assert result[0].cargo_scu == 500.0
 
 
 @pytest.mark.asyncio
 async def test_merge_ships_different_manufacturers_not_merged() -> None:
     """Same name but different manufacturer → different ships."""
-    ship_a = Ship(id="s1", name="Freelancer", manufacturer="MISC", cargo_scu=66)
-    ship_b = Ship(id="s2", name="Freelancer", manufacturer="OtherCorp", cargo_scu=100)
+    ship_a = Ship(id="s1", name="Freelancer", manufacturer="MISC", cargo_scu=66.0)
+    ship_b = Ship(id="s2", name="Freelancer", manufacturer="OtherCorp", cargo_scu=100.0)
     service = MergeService(sources=[_StubSource(ships=[ship_a]), _StubSource(ships=[ship_b])])
 
     result = await service.merge_ships()
@@ -244,8 +244,8 @@ async def test_merge_ships_different_manufacturers_not_merged() -> None:
 
 @pytest.mark.asyncio
 async def test_merge_commodities_conflict_last_write_wins() -> None:
-    c_v1 = Commodity(id="c1", name="Agricium", category="Metal", base_price_uec=800.0)
-    c_v2 = Commodity(id="c2", name="Agricium", category="Metal", base_price_uec=875.0)
+    c_v1 = Commodity(id="c1", name="Agricium", category="Metal", price_buy=800.0, price_sell=850.0)
+    c_v2 = Commodity(id="c2", name="Agricium", category="Metal", price_buy=875.0, price_sell=920.0)
     service = MergeService(
         sources=[_StubSource(commodities=[c_v1]), _StubSource(commodities=[c_v2])],
         strategy=MergeStrategy.LAST_WRITE_WINS,
@@ -254,13 +254,13 @@ async def test_merge_commodities_conflict_last_write_wins() -> None:
     result = await service.merge_commodities()
 
     assert len(result) == 1
-    assert result[0].base_price_uec == 875.0
+    assert result[0].price_buy == 875.0
 
 
 @pytest.mark.asyncio
 async def test_merge_commodities_conflict_priority() -> None:
-    c_v1 = Commodity(id="c1", name="Agricium", category="Metal", base_price_uec=800.0)
-    c_v2 = Commodity(id="c2", name="Agricium", category="Metal", base_price_uec=875.0)
+    c_v1 = Commodity(id="c1", name="Agricium", category="Metal", price_buy=800.0, price_sell=850.0)
+    c_v2 = Commodity(id="c2", name="Agricium", category="Metal", price_buy=875.0, price_sell=920.0)
     service = MergeService(
         sources=[_StubSource(commodities=[c_v1]), _StubSource(commodities=[c_v2])],
         strategy=MergeStrategy.PRIORITY,
@@ -269,7 +269,7 @@ async def test_merge_commodities_conflict_priority() -> None:
     result = await service.merge_commodities()
 
     assert len(result) == 1
-    assert result[0].base_price_uec == 800.0
+    assert result[0].price_buy == 800.0
 
 
 # ---------------------------------------------------------------------------
@@ -279,8 +279,8 @@ async def test_merge_commodities_conflict_priority() -> None:
 
 @pytest.mark.asyncio
 async def test_merge_contracts_conflict_last_write_wins() -> None:
-    ct_v1 = Contract(id="ct1", title="Haul medical supplies", type="hauling", payout_uec=20_000.0)
-    ct_v2 = Contract(id="ct2", title="Haul medical supplies", type="hauling", payout_uec=25_000.0)
+    ct_v1 = Contract(id="ct1", title="Haul medical supplies", type="hauling", reward_uec=20_000.0)
+    ct_v2 = Contract(id="ct2", title="Haul medical supplies", type="hauling", reward_uec=25_000.0)
     service = MergeService(
         sources=[_StubSource(contracts=[ct_v1]), _StubSource(contracts=[ct_v2])],
         strategy=MergeStrategy.LAST_WRITE_WINS,
@@ -289,13 +289,13 @@ async def test_merge_contracts_conflict_last_write_wins() -> None:
     result = await service.merge_contracts()
 
     assert len(result) == 1
-    assert result[0].payout_uec == 25_000.0
+    assert result[0].reward_uec == 25_000.0
 
 
 @pytest.mark.asyncio
 async def test_merge_contracts_conflict_priority() -> None:
-    ct_v1 = Contract(id="ct1", title="Haul medical supplies", type="hauling", payout_uec=20_000.0)
-    ct_v2 = Contract(id="ct2", title="Haul medical supplies", type="hauling", payout_uec=25_000.0)
+    ct_v1 = Contract(id="ct1", title="Haul medical supplies", type="hauling", reward_uec=20_000.0)
+    ct_v2 = Contract(id="ct2", title="Haul medical supplies", type="hauling", reward_uec=25_000.0)
     service = MergeService(
         sources=[_StubSource(contracts=[ct_v1]), _StubSource(contracts=[ct_v2])],
         strategy=MergeStrategy.PRIORITY,
@@ -304,7 +304,7 @@ async def test_merge_contracts_conflict_priority() -> None:
     result = await service.merge_contracts()
 
     assert len(result) == 1
-    assert result[0].payout_uec == 20_000.0
+    assert result[0].reward_uec == 20_000.0
 
 
 # ---------------------------------------------------------------------------
@@ -343,9 +343,9 @@ async def test_all_adapters_failing_returns_empty() -> None:
 @pytest.mark.asyncio
 async def test_merge_three_sources_last_write_wins() -> None:
     """Third source should override earlier sources for the same key."""
-    s1 = Ship(id="x1", name="Hull C", manufacturer="MISC", cargo_scu=4_000)
-    s2 = Ship(id="x2", name="Hull C", manufacturer="MISC", cargo_scu=4_500)
-    s3 = Ship(id="x3", name="Hull C", manufacturer="MISC", cargo_scu=4_608)
+    s1 = Ship(id="x1", name="Hull C", manufacturer="MISC", cargo_scu=4_000.0)
+    s2 = Ship(id="x2", name="Hull C", manufacturer="MISC", cargo_scu=4_500.0)
+    s3 = Ship(id="x3", name="Hull C", manufacturer="MISC", cargo_scu=4_608.0)
     service = MergeService(
         sources=[_StubSource(ships=[s1]), _StubSource(ships=[s2]), _StubSource(ships=[s3])],
         strategy=MergeStrategy.LAST_WRITE_WINS,
@@ -354,15 +354,15 @@ async def test_merge_three_sources_last_write_wins() -> None:
     result = await service.merge_ships()
 
     assert len(result) == 1
-    assert result[0].cargo_scu == 4_608
+    assert result[0].cargo_scu == 4_608.0
 
 
 @pytest.mark.asyncio
 async def test_merge_three_sources_priority() -> None:
     """First source should win in priority mode."""
-    s1 = Ship(id="x1", name="Hull C", manufacturer="MISC", cargo_scu=4_000)
-    s2 = Ship(id="x2", name="Hull C", manufacturer="MISC", cargo_scu=4_500)
-    s3 = Ship(id="x3", name="Hull C", manufacturer="MISC", cargo_scu=4_608)
+    s1 = Ship(id="x1", name="Hull C", manufacturer="MISC", cargo_scu=4_000.0)
+    s2 = Ship(id="x2", name="Hull C", manufacturer="MISC", cargo_scu=4_500.0)
+    s3 = Ship(id="x3", name="Hull C", manufacturer="MISC", cargo_scu=4_608.0)
     service = MergeService(
         sources=[_StubSource(ships=[s1]), _StubSource(ships=[s2]), _StubSource(ships=[s3])],
         strategy=MergeStrategy.PRIORITY,
@@ -371,7 +371,7 @@ async def test_merge_three_sources_priority() -> None:
     result = await service.merge_ships()
 
     assert len(result) == 1
-    assert result[0].cargo_scu == 4_000
+    assert result[0].cargo_scu == 4_000.0
 
 
 # ---------------------------------------------------------------------------
@@ -389,8 +389,8 @@ async def test_sources_fetched_in_parallel() -> None:
             await asyncio.sleep(delay)
             return self._ships
 
-    ship1 = Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=576)
-    ship2 = Ship(id="s2", name="Hull C", manufacturer="MISC", cargo_scu=4_608)
+    ship1 = Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=576.0)
+    ship2 = Ship(id="s2", name="Hull C", manufacturer="MISC", cargo_scu=4_608.0)
     service = MergeService(sources=[_SlowSource(ships=[ship1]), _SlowSource(ships=[ship2])])
 
     start = time.monotonic()
@@ -409,8 +409,8 @@ async def test_sources_fetched_in_parallel() -> None:
 @pytest.mark.asyncio
 async def test_merge_with_partial_failure_and_conflict() -> None:
     """A failing adapter is skipped; remaining adapters still conflict-resolve correctly."""
-    ship_a = Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=500)
-    ship_b = Ship(id="s2", name="Caterpillar", manufacturer="Drake", cargo_scu=576)
+    ship_a = Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=500.0)
+    ship_b = Ship(id="s2", name="Caterpillar", manufacturer="Drake", cargo_scu=576.0)
     service = MergeService(
         sources=[
             _StubSource(ships=[ship_a]),
@@ -423,4 +423,4 @@ async def test_merge_with_partial_failure_and_conflict() -> None:
     result = await service.merge_ships()
 
     assert len(result) == 1
-    assert result[0].cargo_scu == 576
+    assert result[0].cargo_scu == 576.0

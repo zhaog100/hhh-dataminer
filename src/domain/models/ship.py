@@ -6,4 +6,4 @@ class Ship:
     id: str
     name: str
     manufacturer: str
-    cargo_scu: int
+    cargo_scu: float

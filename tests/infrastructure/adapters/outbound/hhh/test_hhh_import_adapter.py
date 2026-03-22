@@ -34,7 +34,7 @@ async def test_import_locations_posts_to_maps_service() -> None:
 
 @respx.mock
 async def test_import_distances_posts_to_maps_service() -> None:
-    dists = [Distance(from_id="loc1", to_id="loc2", distance_km=500.0)]
+    dists = [Distance(from_id="loc1", to_id="loc2", distance=500)]
     respx.post("http://maps/distances/bulk").mock(return_value=httpx.Response(200))
 
     adapter, _ = _make_adapter()
@@ -45,7 +45,7 @@ async def test_import_distances_posts_to_maps_service() -> None:
 
 @respx.mock
 async def test_import_ships_posts_to_ships_service() -> None:
-    ships = [Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=576)]
+    ships = [Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=576.0)]
     respx.post("http://ships/ships/bulk").mock(return_value=httpx.Response(200))
 
     adapter, _ = _make_adapter()
@@ -56,7 +56,7 @@ async def test_import_ships_posts_to_ships_service() -> None:
 
 @respx.mock
 async def test_import_commodities_posts_to_commodities_service() -> None:
-    commodities = [Commodity(id="c1", name="Agricium", category="Metal", base_price_uec=875.0)]
+    commodities = [Commodity(id="c1", name="Agricium", category="Metal", price_buy=875.0, price_sell=900.0)]
     respx.post("http://commodities/commodities/bulk").mock(return_value=httpx.Response(200))
 
     adapter, _ = _make_adapter()
@@ -67,7 +67,7 @@ async def test_import_commodities_posts_to_commodities_service() -> None:
 
 @respx.mock
 async def test_import_contracts_posts_to_contracts_service() -> None:
-    contracts = [Contract(id="ct1", title="Haul supplies", type="hauling", payout_uec=10_000.0)]
+    contracts = [Contract(id="ct1", title="Haul supplies", type="hauling", reward_uec=10_000.0)]
     respx.post("http://contracts/contracts/bulk").mock(return_value=httpx.Response(200))
 
     adapter, _ = _make_adapter()

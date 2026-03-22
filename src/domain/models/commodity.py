@@ -6,4 +6,5 @@ class Commodity:
     id: str
     name: str
     category: str
-    base_price_uec: float
+    price_buy: float = 0.0
+    price_sell: float = 0.0

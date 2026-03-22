@@ -6,4 +6,4 @@ class Contract:
     id: str
     title: str
     type: str
-    payout_uec: float
+    reward_uec: float

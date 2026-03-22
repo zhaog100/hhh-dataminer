@@ -123,7 +123,7 @@ async def test_sync_entity_locations_deduplication() -> None:
 
 @pytest.mark.asyncio
 async def test_sync_entity_distances() -> None:
-    dist = Distance(from_id="loc1", to_id="loc2", distance_km=1_000.0)
+    dist = Distance(from_id="loc1", to_id="loc2", distance=1_000)
     importer = _StubImport()
     source = _StubSource(distances=[dist])
     service = SyncService(sources=[source], import_adapter=importer)
@@ -136,7 +136,7 @@ async def test_sync_entity_distances() -> None:
 
 @pytest.mark.asyncio
 async def test_sync_entity_ships() -> None:
-    ship = Ship(id="ship1", name="Caterpillar", manufacturer="Drake", cargo_scu=576)
+    ship = Ship(id="ship1", name="Caterpillar", manufacturer="Drake", cargo_scu=576.0)
     importer = _StubImport()
     source = _StubSource(ships=[ship])
     service = SyncService(sources=[source], import_adapter=importer)
@@ -149,7 +149,7 @@ async def test_sync_entity_ships() -> None:
 
 @pytest.mark.asyncio
 async def test_sync_entity_commodities() -> None:
-    commodity = Commodity(id="c1", name="Agricium", category="Metal", base_price_uec=875.0)
+    commodity = Commodity(id="c1", name="Agricium", category="Metal", price_buy=875.0, price_sell=900.0)
     importer = _StubImport()
     source = _StubSource(commodities=[commodity])
     service = SyncService(sources=[source], import_adapter=importer)
@@ -162,7 +162,7 @@ async def test_sync_entity_commodities() -> None:
 
 @pytest.mark.asyncio
 async def test_sync_entity_contracts() -> None:
-    contract = Contract(id="ct1", title="Haul medical supplies", type="hauling", payout_uec=25_000.0)
+    contract = Contract(id="ct1", title="Haul medical supplies", type="hauling", reward_uec=25_000.0)
     importer = _StubImport()
     source = _StubSource(contracts=[contract])
     service = SyncService(sources=[source], import_adapter=importer)
@@ -188,7 +188,7 @@ async def test_sync_all_returns_one_result_per_entity() -> None:
 @pytest.mark.asyncio
 async def test_sync_all_with_data() -> None:
     loc = Location(id="loc1", name="Hurston", type="planet")
-    ship = Ship(id="ship1", name="Caterpillar", manufacturer="Drake", cargo_scu=576)
+    ship = Ship(id="ship1", name="Caterpillar", manufacturer="Drake", cargo_scu=576.0)
     importer = _StubImport()
     source = _StubSource(locations=[loc], ships=[ship])
     service = SyncService(sources=[source], import_adapter=importer)
@@ -250,8 +250,8 @@ async def test_sync_sources_fetched_in_parallel() -> None:
             await asyncio.sleep(delay)
             return self._ships
 
-    ship1 = Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=576)
-    ship2 = Ship(id="s2", name="Hull C", manufacturer="MISC", cargo_scu=4_608)
+    ship1 = Ship(id="s1", name="Caterpillar", manufacturer="Drake", cargo_scu=576.0)
+    ship2 = Ship(id="s2", name="Hull C", manufacturer="MISC", cargo_scu=4_608.0)
     importer = _StubImport()
     source1 = _SlowSource(ships=[ship1])
     source2 = _SlowSource(ships=[ship2])
