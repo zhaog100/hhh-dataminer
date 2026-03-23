@@ -297,6 +297,7 @@ class UexDataSource(DataSourcePort):
                 id=f"uex:commodity:{item['id']}",
                 name=item["name"],
                 category=item.get("kind", ""),
+                code=item.get("code", ""),
                 price_buy=float(item.get("price_buy", 0)),
                 price_sell=float(item.get("price_sell", 0)),
             )
