@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -19,6 +20,12 @@ def create_app() -> FastAPI:
     module = AppModule()
     injector = opyoid.Injector([module])
     settings = injector.inject(Settings)
+
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
+    )
+
     sync_service = injector.inject(SyncService)
 
     @asynccontextmanager

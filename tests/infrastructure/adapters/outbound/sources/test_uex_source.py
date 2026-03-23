@@ -85,7 +85,8 @@ async def test_fetch_locations_maps_moons(source: UexDataSource) -> None:
 
 
 @respx.mock
-async def test_fetch_locations_maps_orbits_lagrange(source: UexDataSource) -> None:
+async def test_fetch_locations_orbits_not_imported(source: UexDataSource) -> None:
+    """Orbits are fetched for parent resolution but not imported as Location objects."""
     _stub_all_location_endpoints()
     respx.get(f"{BASE}/star_systems/", params={"is_available": 1}).mock(
         return_value=httpx.Response(200, json={"data": [{"id": 68, "name": "Stanton"}]})
@@ -104,56 +105,45 @@ async def test_fetch_locations_maps_orbits_lagrange(source: UexDataSource) -> No
 
     locations = await source.fetch_locations()
 
-    l1 = _find(locations, "HUR-L1")
-    assert l1 is not None
-    assert l1.type == "lagrange_point"
-
-    star = _find(locations, "Stanton Star")
-    assert star is not None
-    assert star.type == "star"
+    assert _find(locations, "HUR-L1") is None
+    assert _find(locations, "Stanton Star") is None
 
 
 @respx.mock
-async def test_fetch_locations_maps_terminals(source: UexDataSource) -> None:
+async def test_fetch_locations_maps_terminals_removed(source: UexDataSource) -> None:
+    """Terminals endpoint is no longer fetched — no terminal locations in output."""
     _stub_all_location_endpoints()
     respx.get(f"{BASE}/star_systems/", params={"is_available": 1}).mock(
         return_value=httpx.Response(200, json={"data": [{"id": 68, "name": "Stanton"}]})
     )
-    respx.get(f"{BASE}/cities/").mock(
-        return_value=httpx.Response(200, json={"data": [{"id": 30, "name": "Lorville", "id_planet": 0}]})
-    )
-    respx.get(f"{BASE}/terminals/").mock(
-        return_value=httpx.Response(
-            200, json={"data": [{"id": 50, "name": "TDD Lorville", "id_city": 30, "type": "commodity"}]}
-        )
-    )
 
     locations = await source.fetch_locations()
 
-    tdd = _find(locations, "TDD Lorville")
-    assert tdd is not None
-    assert tdd.type == "terminal"
-    assert tdd.parent_id == "uex:location:Lorville"
+    assert not any(loc.type == "terminal" for loc in locations)
 
 
 @respx.mock
-async def test_fetch_locations_maps_poi(source: UexDataSource) -> None:
+async def test_fetch_locations_maps_poi_as_outpost(source: UexDataSource) -> None:
     _stub_all_location_endpoints()
     respx.get(f"{BASE}/star_systems/", params={"is_available": 1}).mock(
         return_value=httpx.Response(200, json={"data": [{"id": 68, "name": "Stanton"}]})
     )
     respx.get(f"{BASE}/moons/").mock(
-        return_value=httpx.Response(200, json={"data": [{"id": 10, "name": "Arial", "id_planet": 0}]})
+        return_value=httpx.Response(
+            200, json={"data": [{"id": 10, "name": "Arial", "id_planet": 0, "id_star_system": 68}]}
+        )
     )
     respx.get(f"{BASE}/poi/").mock(
-        return_value=httpx.Response(200, json={"data": [{"id": 99, "name": "Cave Alpha", "id_moon": 10}]})
+        return_value=httpx.Response(
+            200, json={"data": [{"id": 99, "name": "Jumptown", "id_moon": 10, "id_star_system": 68}]}
+        )
     )
 
     locations = await source.fetch_locations()
 
-    poi = _find(locations, "Cave Alpha")
+    poi = _find(locations, "Jumptown")
     assert poi is not None
-    assert poi.type == "poi"
+    assert poi.type == "outpost"
     assert poi.parent_id == "uex:location:Arial"
 
 
@@ -184,7 +174,17 @@ async def test_fetch_locations_jump_point_as_gateway(source: UexDataSource) -> N
     respx.get(f"{BASE}/space_stations/").mock(
         return_value=httpx.Response(
             200,
-            json={"data": [{"id": 200, "name": "Stanton-Pyro Gate", "is_jump_point": 1, "id_orbit": 100}]},
+            json={
+                "data": [
+                    {
+                        "id": 200,
+                        "name": "Stanton-Pyro Gate",
+                        "is_jump_point": 1,
+                        "id_orbit": 100,
+                        "id_star_system": 68,
+                    }
+                ]
+            },
         ),
     )
 
@@ -193,6 +193,62 @@ async def test_fetch_locations_jump_point_as_gateway(source: UexDataSource) -> N
     gate = _find(locations, "Stanton-Pyro Gate")
     assert gate is not None
     assert gate.type == "gateway"
+    # Parent resolved through orbit (HUR-L1 → id_star_system=68 → Stanton)
+    assert gate.parent_id == "uex:location:Stanton"
+
+
+@respx.mock
+async def test_fetch_locations_station_parent_through_orbit_to_planet(source: UexDataSource) -> None:
+    """Station at a lagrange orbit parented to the orbit's planet."""
+    _stub_all_location_endpoints()
+    respx.get(f"{BASE}/star_systems/", params={"is_available": 1}).mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 68, "name": "Stanton"}]})
+    )
+    respx.get(f"{BASE}/planets/").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 1, "name": "Hurston", "id_star_system": 68}]})
+    )
+    respx.get(f"{BASE}/orbits/").mock(
+        return_value=httpx.Response(
+            200, json={"data": [{"id": 100, "name": "HUR-L1", "is_lagrange": 1, "id_star_system": 68, "id_planet": 1}]}
+        )
+    )
+    respx.get(f"{BASE}/space_stations/").mock(
+        return_value=httpx.Response(
+            200, json={"data": [{"id": 200, "name": "Everus Harbor", "id_orbit": 100, "id_star_system": 68}]}
+        )
+    )
+
+    locations = await source.fetch_locations()
+
+    station = _find(locations, "Everus Harbor")
+    assert station is not None
+    assert station.type == "station"
+    assert station.parent_id == "uex:location:Hurston"
+
+
+@respx.mock
+async def test_fetch_locations_filters_unavailable_system(source: UexDataSource) -> None:
+    """Items from non-available systems are filtered out client-side."""
+    _stub_all_location_endpoints()
+    respx.get(f"{BASE}/star_systems/", params={"is_available": 1}).mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 68, "name": "Stanton"}]})
+    )
+    respx.get(f"{BASE}/planets/").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": 1, "name": "Hurston", "id_star_system": 68},
+                    {"id": 2, "name": "Pyro Planet", "id_star_system": 99},
+                ]
+            },
+        ),
+    )
+
+    locations = await source.fetch_locations()
+
+    assert _find(locations, "Hurston") is not None
+    assert _find(locations, "Pyro Planet") is None
 
 
 # ------------------------------------------------------------------
@@ -291,23 +347,22 @@ async def test_fetch_distances_maps_orbits_to_meters(source: UexDataSource) -> N
     respx.get(f"{BASE}/star_systems/", params={"is_available": 1}).mock(
         return_value=httpx.Response(200, json={"data": [{"id": 68, "name": "Stanton"}]})
     )
-    respx.get(f"{BASE}/orbits/").mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "data": [
-                    {"id": 100, "name": "HUR-L1", "is_lagrange": 1, "id_star_system": 68},
-                    {"id": 101, "name": "CRU-L1", "is_lagrange": 1, "id_star_system": 68},
-                ]
-            },
-        ),
-    )
     await source.fetch_locations()
 
     respx.get(f"{BASE}/orbits_distances/", params={"id_star_system": 68}).mock(
         return_value=httpx.Response(
             200,
-            json={"data": [{"id_orbit_origin": 100, "id_orbit_destination": 101, "distance": 1.5}]},
+            json={
+                "data": [
+                    {
+                        "id_orbit_origin": 100,
+                        "id_orbit_destination": 101,
+                        "orbit_origin_name": "HUR-L1",
+                        "orbit_destination_name": "CRU-L1",
+                        "distance": 1.5,
+                    }
+                ]
+            },
         ),
     )
     respx.get(f"{BASE}/jump_points/").mock(return_value=httpx.Response(200, json={"data": []}))
@@ -319,6 +374,7 @@ async def test_fetch_distances_maps_orbits_to_meters(source: UexDataSource) -> N
     assert d.distance == 1_500_000_000  # 1.5 Gm → meters
     assert d.from_id == "uex:location:HUR-L1"
     assert d.to_id == "uex:location:CRU-L1"
+    assert d.travel_type == "quantum"
 
 
 @respx.mock
@@ -362,6 +418,7 @@ async def test_fetch_distances_jump_points_zero(source: UexDataSource) -> None:
     assert len(jp) == 1
     assert jp[0].from_id == "uex:location:Stanton Gate"
     assert jp[0].to_id == "uex:location:Pyro Gate"
+    assert jp[0].travel_type == "wormhole"
 
 
 # ------------------------------------------------------------------
@@ -369,101 +426,11 @@ async def test_fetch_distances_jump_points_zero(source: UexDataSource) -> None:
 # ------------------------------------------------------------------
 
 
-@respx.mock
-async def test_fetch_contracts_maps_fields(source: UexDataSource) -> None:
-    respx.get(f"{BASE}/contracts/", params={"is_available": 1}).mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "data": [
-                    {
-                        "id": 1,
-                        "name": "Cargo Delivery Run",
-                        "description": "Deliver 30 SCU of Laranite from Port Olisar to Lorville",
-                        "payout": 15000,
-                        "faction": "UEE",
-                        "collateral": 5000,
-                    }
-                ]
-            },
-        ),
-    )
-
+async def test_fetch_contracts_returns_empty(source: UexDataSource) -> None:
+    """Contract sync is disabled — always returns empty list."""
     contracts = await source.fetch_contracts()
 
-    assert len(contracts) == 1
-    c = contracts[0]
-    assert c.title == "Cargo Delivery Run"
-    assert c.reward_uec == 15000.0
-    assert c.id == "uex:contract:1"
-    assert c.description == "Deliver 30 SCU of Laranite from Port Olisar to Lorville"
-    assert c.faction == "UEE"
-    assert c.collateral_uec == 5000.0
-    assert c.type == "delivery"
-    assert len(c.hauling_orders) == 1
-    ho = c.hauling_orders[0]
-    assert ho.commodity_name == "Laranite"
-    assert ho.scu == 30
-    assert ho.box_size_scu == 8
-    assert ho.pickup_location_name == "Port Olisar"
-    assert ho.delivery_location_name == "Lorville"
-
-
-@respx.mock
-async def test_fetch_contracts_filters_non_hauling(source: UexDataSource) -> None:
-    """Only hauling-related contracts are relevant for HHH — others are excluded."""
-    respx.get(f"{BASE}/contracts/", params={"is_available": 1}).mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "data": [
-                    {"id": 1, "name": "Bounty: Kill Target", "description": "", "payout": 5000},
-                    {"id": 2, "name": "Deliver Cargo", "description": "", "payout": 3000},
-                    {"id": 3, "name": "Investigate Wreck", "description": "search the wreck site", "payout": 2000},
-                    {"id": 4, "name": "Defend Outpost", "description": "", "payout": 8000},
-                    {"id": 5, "name": "Special Op", "description": "classified mission", "payout": 10000},
-                ]
-            },
-        ),
-    )
-
-    contracts = await source.fetch_contracts()
-
-    assert len(contracts) == 1
-    assert contracts[0].title == "Deliver Cargo"
-    assert contracts[0].type == "delivery"
-
-
-@respx.mock
-async def test_fetch_contracts_accepts_hauling_faction(source: UexDataSource) -> None:
-    """Contracts from hauling factions are accepted regardless of classified type."""
-    respx.get(f"{BASE}/contracts/", params={"is_available": 1}).mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "data": [
-                    {"id": 1, "name": "Priority Shipment", "description": "", "payout": 5000, "faction": "Ling Family"},
-                    {
-                        "id": 2,
-                        "name": "Linehaul Route 7",
-                        "description": "",
-                        "payout": 8000,
-                        "faction": "Red Wind Linehaul",
-                    },
-                    {"id": 3, "name": "Package Express", "description": "", "payout": 3000, "faction": "Covalex"},
-                    {"id": 4, "name": "Guard Duty", "description": "", "payout": 6000, "faction": "Hurston Security"},
-                ]
-            },
-        ),
-    )
-
-    contracts = await source.fetch_contracts()
-
-    titles = {c.title for c in contracts}
-    assert "Priority Shipment" in titles
-    assert "Linehaul Route 7" in titles
-    assert "Package Express" in titles
-    assert "Guard Duty" not in titles
+    assert contracts == []
 
 
 def test_classify_contract_keywords() -> None:
@@ -530,16 +497,90 @@ async def test_fetch_distances_skips_system_on_http_error(source: UexDataSource)
 
 
 @respx.mock
-async def test_fetch_distances_skips_unknown_orbit_ids(source: UexDataSource) -> None:
-    """Distance entries referencing unknown orbit IDs are skipped."""
+async def test_fetch_distances_skips_star_orbits(source: UexDataSource) -> None:
+    """Distance entries involving star-type orbits are excluded."""
     _stub_all_location_endpoints()
     respx.get(f"{BASE}/star_systems/", params={"is_available": 1}).mock(
         return_value=httpx.Response(200, json={"data": [{"id": 68, "name": "Stanton"}]})
     )
-    respx.get(f"{BASE}/orbits/").mock(
+    await source.fetch_locations()
+
+    respx.get(f"{BASE}/orbits_distances/", params={"id_star_system": 68}).mock(
         return_value=httpx.Response(
-            200, json={"data": [{"id": 100, "name": "HUR-L1", "is_lagrange": 1, "id_star_system": 68}]}
-        )
+            200,
+            json={
+                "data": [
+                    {
+                        "id_orbit_origin": 376,
+                        "id_orbit_destination": 100,
+                        "orbit_origin_name": "Stanton (Star)",
+                        "orbit_destination_name": "HUR-L1",
+                        "distance": 5.0,
+                    },
+                    {
+                        "id_orbit_origin": 100,
+                        "id_orbit_destination": 376,
+                        "orbit_origin_name": "HUR-L1",
+                        "orbit_destination_name": "Stanton (Star)",
+                        "distance": 5.0,
+                    },
+                ]
+            },
+        ),
+    )
+    respx.get(f"{BASE}/jump_points/").mock(return_value=httpx.Response(200, json={"data": []}))
+
+    distances = await source.fetch_distances()
+
+    assert distances == []
+
+
+@respx.mock
+async def test_fetch_distances_deduplicates_pairs(source: UexDataSource) -> None:
+    """A→B and B→A are the same pair; only one Distance is produced."""
+    _stub_all_location_endpoints()
+    respx.get(f"{BASE}/star_systems/", params={"is_available": 1}).mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 68, "name": "Stanton"}]})
+    )
+    await source.fetch_locations()
+
+    respx.get(f"{BASE}/orbits_distances/", params={"id_star_system": 68}).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id_orbit_origin": 100,
+                        "id_orbit_destination": 101,
+                        "orbit_origin_name": "HUR-L1",
+                        "orbit_destination_name": "CRU-L1",
+                        "distance": 3.0,
+                    },
+                    {
+                        "id_orbit_origin": 101,
+                        "id_orbit_destination": 100,
+                        "orbit_origin_name": "CRU-L1",
+                        "orbit_destination_name": "HUR-L1",
+                        "distance": 3.0,
+                    },
+                ]
+            },
+        ),
+    )
+    respx.get(f"{BASE}/jump_points/").mock(return_value=httpx.Response(200, json={"data": []}))
+
+    distances = await source.fetch_distances()
+
+    assert len(distances) == 1
+    assert distances[0].distance == 3_000_000_000
+
+
+@respx.mock
+async def test_fetch_distances_skips_empty_names(source: UexDataSource) -> None:
+    """Distance entries with missing orbit names are skipped."""
+    _stub_all_location_endpoints()
+    respx.get(f"{BASE}/star_systems/", params={"is_available": 1}).mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 68, "name": "Stanton"}]})
     )
     await source.fetch_locations()
 
@@ -608,15 +649,6 @@ async def test_fetch_commodities_returns_empty_on_http_error(source: UexDataSour
     commodities = await source.fetch_commodities()
 
     assert commodities == []
-
-
-@respx.mock
-async def test_fetch_contracts_returns_empty_on_http_error(source: UexDataSource) -> None:
-    respx.get(f"{BASE}/contracts/", params={"is_available": 1}).mock(return_value=httpx.Response(500))
-
-    contracts = await source.fetch_contracts()
-
-    assert contracts == []
 
 
 # ------------------------------------------------------------------
@@ -754,7 +786,6 @@ def _stub_all_location_endpoints() -> None:
         ("cities", None),
         ("space_stations", None),
         ("outposts", None),
-        ("terminals", None),
         ("poi", None),
     ]:
         kwargs = {}

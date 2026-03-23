@@ -25,16 +25,15 @@ _BACKOFF_BASE = 2.0
 
 # UEX location endpoint → H³ location type mapping.
 # Ordered so parents are fetched before children.
-_LOCATION_ENDPOINTS: list[tuple[str, str]] = [
+_LOCATION_ENDPOINTS: list[tuple[str, str | None]] = [
     ("star_systems", "system"),
     ("planets", "planet"),
     ("moons", "moon"),
-    ("orbits", "_orbit"),  # Resolved dynamically: lagrange_point | star
+    ("orbits", None),  # Internal — fetched for parent resolution, not imported
     ("cities", "city"),
     ("space_stations", "_station"),  # Resolved dynamically: station | gateway
     ("outposts", "outpost"),
-    ("terminals", "terminal"),
-    ("poi", "poi"),
+    ("poi", "outpost"),  # POIs mapped to outpost type
 ]
 
 # UEX parent-id field → endpoint where the parent was fetched.
@@ -54,10 +53,9 @@ _PARENT_RESOLUTION: dict[str, list[str]] = {
     "moons": ["id_planet"],
     "orbits": ["id_star_system"],
     "cities": ["id_moon", "id_planet"],
-    "space_stations": ["id_orbit"],
-    "outposts": ["id_moon", "id_planet"],
-    "terminals": ["id_space_station", "id_outpost", "id_city"],
-    "poi": ["id_outpost", "id_space_station", "id_city", "id_moon", "id_planet", "id_star_system"],
+    "space_stations": ["id_orbit", "id_star_system"],
+    "outposts": ["id_moon", "id_planet", "id_star_system"],
+    "poi": ["id_city", "id_orbit", "id_moon", "id_planet", "id_star_system"],
 }
 
 _CONTRACT_KEYWORDS: dict[str, list[str]] = {
@@ -89,8 +87,11 @@ class UexDataSource(DataSourcePort):
         self._client = client
         self._base_url = settings.uex_api_base_url.rstrip("/")
         self._delay = settings.uex_request_delay
+        self._token = settings.uex_api_token
         # Maps UEX ID per endpoint → entity name. Built during fetch_locations.
         self._id_to_name: dict[str, dict[int, str]] = {}
+        # Raw orbit items for resolving station/POI parents through orbits.
+        self._orbit_items: dict[int, dict[str, Any]] = {}
 
     # ------------------------------------------------------------------
     # DataSourcePort implementation
@@ -98,27 +99,60 @@ class UexDataSource(DataSourcePort):
 
     async def fetch_locations(self) -> list[Location]:
         locations: list[Location] = []
+        avail_system_ids: set[int] = set()
+
         for endpoint, base_type in _LOCATION_ENDPOINTS:
             params: dict[str, Any] = {}
             if endpoint == "star_systems":
                 params["is_available"] = 1
+            logger.debug("Fetching UEX /%s with params=%s", endpoint, params)
             try:
                 items = await self._get(endpoint, params)
             except httpx.HTTPStatusError:
                 logger.warning("Failed to fetch %s — skipping", endpoint)
                 continue
 
+            logger.debug("UEX /%s returned %d raw items", endpoint, len(items))
             endpoint_names: dict[int, str] = {}
+            skipped = 0
+            filtered = 0
+            orphaned = 0
             for item in items:
                 name = item.get("name", "")
                 uex_id = item.get("id", 0)
                 if not name:
+                    skipped += 1
+                    continue
+
+                # Client-side filter: only items from available systems.
+                if endpoint == "star_systems":
+                    avail_system_ids.add(uex_id)
+                else:
+                    sys_id = item.get("id_star_system", 0)
+                    if sys_id and sys_id not in avail_system_ids:
+                        filtered += 1
+                        continue
+
+                # Orbits: store raw data for parent resolution, don't import.
+                if base_type is None:
+                    endpoint_names[uex_id] = name
+                    self._orbit_items[uex_id] = item
                     continue
 
                 loc_type = self._resolve_type(endpoint, base_type, item)
                 system = self._resolve_system(endpoint, item)
                 parent_name = self._resolve_parent(endpoint, item)
                 parent_id = f"uex:location:{parent_name}" if parent_name else None
+
+                if not parent_id and endpoint != "star_systems":
+                    orphaned += 1
+                    logger.debug(
+                        "  Orphaned (no parent): /%s id=%d name=%r type=%s",
+                        endpoint,
+                        uex_id,
+                        name,
+                        loc_type,
+                    )
 
                 loc = Location(
                     id=f"uex:{loc_type}:{uex_id}",
@@ -132,62 +166,123 @@ class UexDataSource(DataSourcePort):
 
             self._id_to_name[endpoint] = endpoint_names
             logger.info("Fetched %d locations from UEX /%s", len(endpoint_names), endpoint)
+            if skipped:
+                logger.debug("  Skipped %d items without name from /%s", skipped, endpoint)
+            if filtered:
+                logger.debug("  Filtered %d items from unavailable systems in /%s", filtered, endpoint)
+            if orphaned:
+                logger.debug("  %d orphaned items (no parent) from /%s", orphaned, endpoint)
 
+        logger.debug("Total locations fetched: %d across %d endpoints", len(locations), len(_LOCATION_ENDPOINTS))
         return locations
 
     async def fetch_distances(self) -> list[Distance]:
         distances: list[Distance] = []
+        seen_pairs: set[frozenset[str]] = set()
 
         # Get all system IDs from previously fetched star_systems.
         system_ids = list(self._id_to_name.get("star_systems", {}).keys())
+        logger.debug("Fetching orbit distances for %d systems: %s", len(system_ids), system_ids)
+        skipped_star = 0
+        skipped_dup = 0
+        skipped_empty = 0
         for system_id in system_ids:
+            system_name = self._id_to_name.get("star_systems", {}).get(system_id, "?")
             try:
                 items = await self._get("orbits_distances", {"id_star_system": system_id})
             except httpx.HTTPStatusError:
-                logger.warning("Failed to fetch orbits_distances for system %d — skipping", system_id)
+                logger.warning("Failed to fetch orbits_distances for system %d (%s) — skipping", system_id, system_name)
                 continue
 
-            orbit_names = self._id_to_name.get("orbits", {})
+            logger.debug("System %s (id=%d): %d raw distance records", system_name, system_id, len(items))
+            sys_added = 0
             for item in items:
-                origin_id = item.get("id_orbit_origin", 0)
-                dest_id = item.get("id_orbit_destination", 0)
+                origin_name = item.get("orbit_origin_name", "")
+                dest_name = item.get("orbit_destination_name", "")
                 gm = item.get("distance", 0)
 
-                origin_name = orbit_names.get(origin_id)
-                dest_name = orbit_names.get(dest_id)
                 if not origin_name or not dest_name:
+                    skipped_empty += 1
                     continue
+
+                # Skip star-type orbits — organizational only, not traversable.
+                if "(Star)" in origin_name or "(Star)" in dest_name:
+                    skipped_star += 1
+                    continue
+
+                # Deduplicate: A→B == B→A, keep only one.
+                pair = frozenset((origin_name, dest_name))
+                if pair in seen_pairs:
+                    skipped_dup += 1
+                    continue
+                seen_pairs.add(pair)
+                sys_added += 1
 
                 distances.append(
                     Distance(
                         from_id=f"uex:location:{origin_name}",
                         to_id=f"uex:location:{dest_name}",
                         distance=int(float(gm) * 1_000_000_000),
+                        travel_type="quantum",
                     )
                 )
 
-        # Jump points: inter-system connections with distance=0.
+            logger.debug("  System %s: %d unique pairs added", system_name, sys_added)
+
+        logger.debug(
+            "Orbit distances summary: %d unique, %d dup skipped, %d star skipped, %d empty skipped",
+            len(distances),
+            skipped_dup,
+            skipped_star,
+            skipped_empty,
+        )
+
+        # Jump points: inter-system connections (wormholes).
         try:
             jump_points = await self._get("jump_points")
         except httpx.HTTPStatusError:
             logger.warning("Failed to fetch jump_points — skipping")
             jump_points = []
 
+        logger.debug("Fetched %d raw jump points", len(jump_points))
         station_names = self._id_to_name.get("space_stations", {})
+        jp_added = 0
+        jp_skipped = 0
         for jp in jump_points:
             origin_name = station_names.get(jp.get("id_origin", 0))
             dest_name = station_names.get(jp.get("id_destination", 0))
             if not origin_name or not dest_name:
+                jp_skipped += 1
+                logger.debug(
+                    "  Jump point skipped — unresolved station: origin_id=%s dest_id=%s",
+                    jp.get("id_origin"),
+                    jp.get("id_destination"),
+                )
                 continue
+
+            pair = frozenset((origin_name, dest_name))
+            if pair in seen_pairs:
+                jp_skipped += 1
+                continue
+            seen_pairs.add(pair)
+            jp_added += 1
+
             distances.append(
                 Distance(
                     from_id=f"uex:location:{origin_name}",
                     to_id=f"uex:location:{dest_name}",
                     distance=0,
+                    travel_type="wormhole",
                 )
             )
 
-        logger.info("Fetched %d distances from UEX", len(distances))
+        logger.debug("Jump points: %d wormholes added, %d skipped", jp_added, jp_skipped)
+        logger.info(
+            "Fetched %d unique distances from UEX (%d quantum + %d wormhole)",
+            len(distances),
+            len(distances) - jp_added,
+            jp_added,
+        )
         return distances
 
     async def fetch_commodities(self) -> list[Commodity]:
@@ -208,7 +303,10 @@ class UexDataSource(DataSourcePort):
             for item in items
             if item.get("name")
         ]
+        skipped = len(items) - len(commodities)
         logger.info("Fetched %d commodities from UEX", len(commodities))
+        if skipped:
+            logger.debug("  Skipped %d commodities without name", skipped)
         return commodities
 
     async def fetch_ships(self) -> list[Ship]:
@@ -228,37 +326,16 @@ class UexDataSource(DataSourcePort):
             for item in items
             if item.get("name")
         ]
-        logger.info("Fetched %d ships from UEX", len(ships))
+        skipped = len(items) - len(ships)
+        logger.info("Fetched %d ships from UEX (from %d vehicles)", len(ships), len(items))
+        if skipped:
+            logger.debug("  Skipped %d vehicles without name", skipped)
         return ships
 
     async def fetch_contracts(self) -> list[Contract]:
-        try:
-            items = await self._get("contracts", {"is_available": 1})
-        except httpx.HTTPStatusError:
-            logger.warning("Failed to fetch contracts — returning empty")
-            return []
-
-        contracts: list[Contract] = []
-        for item in items:
-            if not item.get("name"):
-                continue
-            contract_type = self._classify_contract(item)
-            if not self._is_hauling_contract(contract_type, item):
-                continue
-            contracts.append(
-                Contract(
-                    id=f"uex:contract:{item['id']}",
-                    title=item["name"],
-                    type=contract_type,
-                    description=item.get("description", ""),
-                    faction=item.get("faction", ""),
-                    reward_uec=float(item.get("payout", 0)),
-                    collateral_uec=float(item.get("collateral", 0)),
-                    hauling_orders=self._build_hauling_orders(item, contract_type),
-                )
-            )
-        logger.info("Fetched %d hauling contracts from UEX", len(contracts))
-        return contracts
+        # UEX contract data is not useful for hauling (mostly bounties).
+        logger.info("Contract sync disabled — UEX contracts not useful for hauling")
+        return []
 
     # ------------------------------------------------------------------
     # HTTP helper
@@ -267,11 +344,16 @@ class UexDataSource(DataSourcePort):
     async def _get(self, resource: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         """GET a UEX resource with rate limiting and retry on 429."""
         url = f"{self._base_url}/{resource}/"
+        headers: dict[str, str] = {}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        logger.debug("GET %s params=%s", url, params)
         for attempt in range(1, _MAX_RETRIES + 1):
             await asyncio.sleep(self._delay)
-            response = self._client.get(url, params=params)
+            response = self._client.get(url, params=params, headers=headers)
             if not isinstance(response, httpx.Response):
                 response = await response
+            logger.debug("  %s → HTTP %d (%d bytes)", resource, response.status_code, len(response.content))
             if response.status_code == 429:
                 wait = _BACKOFF_BASE**attempt
                 logger.warning(
@@ -286,8 +368,12 @@ class UexDataSource(DataSourcePort):
             response.raise_for_status()
             body = response.json()
             if isinstance(body, dict):
-                return body.get("data", [])
-            return body if isinstance(body, list) else []
+                data = body.get("data", [])
+                logger.debug("  %s → %d records", resource, len(data))
+                return data
+            result = body if isinstance(body, list) else []
+            logger.debug("  %s → %d records (raw list)", resource, len(result))
+            return result
         # Exhausted retries — raise the last 429.
         response.raise_for_status()  # type: ignore[possibly-undefined]
         return []  # pragma: no cover
@@ -298,8 +384,6 @@ class UexDataSource(DataSourcePort):
 
     @staticmethod
     def _resolve_type(endpoint: str, base_type: str, item: dict[str, Any]) -> str:
-        if endpoint == "orbits":
-            return "lagrange_point" if item.get("is_lagrange") else "star"
         if endpoint == "space_stations":
             return "gateway" if item.get("is_jump_point") else "station"
         return base_type
@@ -316,6 +400,28 @@ class UexDataSource(DataSourcePort):
         fields = _PARENT_RESOLUTION.get(endpoint, [])
         for field in fields:
             uex_id = item.get(field, 0)
+            if uex_id:
+                # Orbit references are resolved through orbit data to real ancestors.
+                if field == "id_orbit":
+                    name = self._resolve_through_orbit(uex_id)
+                    if name:
+                        return name
+                    continue
+                parent_endpoint = _PARENT_FIELDS.get(field)
+                if parent_endpoint:
+                    name = self._id_to_name.get(parent_endpoint, {}).get(uex_id)
+                    if name:
+                        return name
+        return None
+
+    def _resolve_through_orbit(self, orbit_id: int) -> str | None:
+        """Resolve a parent reference through an orbit to the nearest real ancestor."""
+        orbit = self._orbit_items.get(orbit_id)
+        if not orbit:
+            logger.debug("  Orbit id=%d not found in orbit_items", orbit_id)
+            return None
+        for field in ["id_moon", "id_planet", "id_star_system"]:
+            uex_id = orbit.get(field, 0)
             if uex_id:
                 parent_endpoint = _PARENT_FIELDS.get(field)
                 if parent_endpoint:
