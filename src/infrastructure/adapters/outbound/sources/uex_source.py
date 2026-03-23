@@ -383,11 +383,27 @@ class UexDataSource(DataSourcePort):
     # Mapping helpers
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _resolve_type(endpoint: str, base_type: str, item: dict[str, Any]) -> str:
+    def _resolve_type(self, endpoint: str, base_type: str, item: dict[str, Any]) -> str:
         if endpoint == "space_stations":
             return "gateway" if item.get("is_jump_point") else "station"
+        if endpoint == "poi":
+            return self._resolve_poi_type(item)
         return base_type
+
+    def _resolve_poi_type(self, item: dict[str, Any]) -> str:
+        """POIs orbiting a star system directly are stations; others are outposts."""
+        orbit_id = item.get("id_orbit", 0)
+        if orbit_id:
+            orbit = self._orbit_items.get(orbit_id)
+            if orbit:
+                if not orbit.get("id_moon", 0) and not orbit.get("id_planet", 0):
+                    return "station"
+                return "outpost"
+        if item.get("id_city", 0) or item.get("id_moon", 0) or item.get("id_planet", 0):
+            return "outpost"
+        if item.get("id_star_system", 0):
+            return "station"
+        return "outpost"
 
     def _resolve_system(self, endpoint: str, item: dict[str, Any]) -> str | None:
         if endpoint == "star_systems":
